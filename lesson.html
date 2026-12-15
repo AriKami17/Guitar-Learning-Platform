@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block title %}{{ lesson.title }} — Guitar School{% endblock %}
+
+{% block content %}
+<div class="card">
+    <p class="muted">
+        <a href="/courses">Courses</a> &rsaquo;
+        <a href="/courses/{{ lesson.course_id }}">{{ lesson.course_title }}</a> &rsaquo;
+        Lesson {{ lesson.lesson_number }}
+    </p>
+    <h1>{{ lesson.title }}</h1>
+    <p class="muted">{{ lesson.summary }}</p>
+    <p>{{ lesson.content }}</p>
+    {% if lesson.practice_tip %}
+    <p class="muted"><strong>Practice tip:</strong> {{ lesson.practice_tip }}</p>
+    {% endif %}
+
+    {% if user %}
+        {% if lesson.completed %}
+            <p class="muted">Status: Completed</p>
+        {% else %}
+            <form method="post" action="/lessons/{{ lesson.id }}/complete">
+                <button type="submit">Mark Lesson Completed</button>
+            </form>
+        {% endif %}
+    {% else %}
+        <p class="muted"><a href="/">Log in</a> to track completed lessons in your cabinet.</p>
+    {% endif %}
+</div>
+
+<div class="card">
+    {% if lesson.prev_id %}
+        <a href="/lessons/{{ lesson.prev_id }}">&larr; Previous Lesson</a>
+    {% endif %}
+    {% if lesson.prev_id and lesson.next_id %} &bull; {% endif %}
+    {% if lesson.next_id %}
+        <a href="/lessons/{{ lesson.next_id }}">Next Lesson &rarr;</a>
+    {% endif %}
+</div>
+{% endblock %}
