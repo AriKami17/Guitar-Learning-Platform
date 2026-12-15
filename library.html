@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Chords & Tabs Library — Guitar School{% endblock %}
+
+{% block content %}
+<div class="card">
+    <h1>Chords &amp; Tabs Library</h1>
+    <form method="get" action="/library">
+        <input name="q" value="{{ q }}" placeholder="Search chords or tabs...">
+        <select name="item_type">
+            <option value="" {% if not item_type %}selected{% endif %}>All types</option>
+            <option value="chord" {% if item_type == "chord" %}selected{% endif %}>Chords</option>
+            <option value="tab" {% if item_type == "tab" %}selected{% endif %}>Tabs</option>
+        </select>
+        <button type="submit">Filter</button>
+    </form>
+</div>
+
+{% for item in items %}
+<div class="card">
+    <h2>{{ item.title }}</h2>
+    <p class="muted">
+        Type: {{ item.item_type|upper }} &bull;
+        Difficulty: {{ item.difficulty }} &bull;
+        Tuning: {{ item.tuning }}
+    </p>
+    <pre>{{ item.notation }}</pre>
+    {% if item.notes %}
+        <p class="muted">{{ item.notes }}</p>
+    {% endif %}
+</div>
+{% else %}
+<div class="card">
+    <p class="muted">No matching chords or tabs found.</p>
+</div>
+{% endfor %}
+
+{% if user %}
+<div class="card">
+    <h2>Add Chord or Tab</h2>
+    <form method="post" action="/library">
+        <input name="title" placeholder="Title (e.g., G Major Open Chord)" required>
+        <select name="item_type">
+            <option value="chord">Chord</option>
+            <option value="tab">Tab</option>
+        </select>
+        <input name="difficulty" value="Beginner" placeholder="Difficulty">
+        <input name="tuning" value="Standard (E A D G B E)" placeholder="Tuning">
+        <textarea name="notation" placeholder="Paste chord chart or ASCII tab here..." required></textarea>
+        <input name="notes" placeholder="Practice notes (optional)">
+        <button type="submit">Save to Library</button>
+    </form>
+</div>
+{% endif %}
+{% endblock %}
