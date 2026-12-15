@@ -4,9 +4,12 @@ import hmac
 import os
 import re
 import secrets
+from pathlib import Path
+
 import psycopg2
-from fastapi import Cookie, FastAPI, Form
+from fastapi import Cookie, FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
 
 DB = dict(
     host="localhost",
@@ -17,6 +20,9 @@ DB = dict(
 )
 SECRET = os.getenv("APP_SECRET_KEY", "dev-secret-key")
 COOKIE = "guitar_session"
+
+BASE_DIR = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 app = FastAPI(title="Guitar School")
 
@@ -77,115 +83,215 @@ def get_user(user_id: int) -> dict | None:
         return {"id": row[0], "login": row[1], "name": row[2], "created_at": row[3]}
 
 
-def render_page(title: str, body: str, msg: str = "") -> HTMLResponse:
-    alert = f"<div class='alert'>{msg}</div>" if msg else ""
-    return HTMLResponse(f"""
-    <!doctype html>
-    <html lang="en">
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>{title}</title>
-        <style>
-            body {{
-                font-family: system-ui, -apple-system, sans-serif;
-                background: #111318;
-                color: #f3f4f6;
-                max-width: 720px;
-                margin: 40px auto;
-                padding: 0 20px;
-                line-height: 1.5;
-            }}
-            .card {{
-                background: #1b1f27;
-                border: 1px solid #2b313d;
-                border-radius: 12px;
-                padding: 22px;
-                margin-bottom: 18px;
-            }}
-            .grid {{
-                display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-                gap: 18px;
-            }}
-            h1, h2 {{ margin-top: 0; }}
-            input, button {{
-                display: block;
-                width: 100%;
-                box-sizing: border-box;
-                padding: 10px 12px;
-                margin: 8px 0 14px;
-                border-radius: 8px;
-                font-size: 14px;
-            }}
-            input {{
-                background: #111318;
-                border: 1px solid #2b313d;
-                color: #f3f4f6;
-            }}
-            button {{
-                background: #f59e0b;
-                border: none;
-                color: #111318;
-                font-weight: 700;
-                cursor: pointer;
-                margin-bottom: 0;
-            }}
-            .alert {{
-                background: rgba(245, 158, 11, 0.15);
-                border: 1px solid rgba(245, 158, 11, 0.4);
-                color: #fcd34d;
-                padding: 12px 16px;
-                border-radius: 8px;
-                margin-bottom: 18px;
-            }}
-            .muted {{ color: #9ca3af; }}
-            a {{ color: #f59e0b; text-decoration: none; }}
-        </style>
-    </head>
-    <body>
-        {alert}
-        {body}
-    </body>
-    </html>
-    """)
+def get_user_progress_stats(user_id: int) -> dict:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM lessons")
+        total_lessons = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM lesson_progress WHERE user_id = %s", (user_id,))
+        completed_lessons = cur.fetchone()[0]
+    return {"completed_lessons": completed_lessons, "total_lessons": total_lessons}
+
+
+def get_courses_with_counts(user_id: int | None = None) -> list[dict]:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                c.id,
+                c.slug,
+                c.title,
+                c.level,
+                c.description,
+                COUNT(l.id) AS total_lessons,
+                COUNT(lp.lesson_id) FILTER (WHERE %s IS NOT NULL) AS completed_lessons,
+                MIN(l.id) AS first_lesson_id
+            FROM courses c
+            LEFT JOIN lessons l ON l.course_id = c.id
+            LEFT JOIN lesson_progress lp
+                ON lp.lesson_id = l.id AND lp.user_id = %s
+            GROUP BY c.id
+            ORDER BY c.sort_order, c.id
+            """,
+            (user_id, user_id),
+        )
+        rows = cur.fetchall()
+    return [
+        {
+            "id": r[0],
+            "slug": r[1],
+            "title": r[2],
+            "level": r[3],
+            "description": r[4],
+            "total_lessons": r[5],
+            "completed_lessons": r[6],
+            "first_lesson_id": r[7],
+        }
+        for r in rows
+    ]
+
+
+def get_course_detail(course_id: int, user_id: int | None = None) -> tuple[dict | None, list[dict]]:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, slug, title, level, description FROM courses WHERE id = %s",
+            (course_id,),
+        )
+        c_row = cur.fetchone()
+        if not c_row:
+            return None, []
+
+        cur.execute(
+            """
+            SELECT
+                l.id,
+                l.lesson_number,
+                l.title,
+                l.summary,
+                (lp.lesson_id IS NOT NULL) AS completed
+            FROM lessons l
+            LEFT JOIN lesson_progress lp
+                ON lp.lesson_id = l.id AND lp.user_id = %s
+            WHERE l.course_id = %s
+            ORDER BY l.lesson_number, l.id
+            """,
+            (user_id, course_id),
+        )
+        l_rows = cur.fetchall()
+
+    course = {
+        "id": c_row[0],
+        "slug": c_row[1],
+        "title": c_row[2],
+        "level": c_row[3],
+        "description": c_row[4],
+    }
+    lessons = [
+        {
+            "id": r[0],
+            "lesson_number": r[1],
+            "title": r[2],
+            "summary": r[3],
+            "completed": bool(r[4]),
+        }
+        for r in l_rows
+    ]
+    return course, lessons
+
+
+def get_lesson_detail(lesson_id: int, user_id: int | None = None) -> dict | None:
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                l.id,
+                l.course_id,
+                c.title AS course_title,
+                l.lesson_number,
+                l.title,
+                l.summary,
+                l.content,
+                l.practice_tip,
+                (lp.lesson_id IS NOT NULL) AS completed
+            FROM lessons l
+            JOIN courses c ON c.id = l.course_id
+            LEFT JOIN lesson_progress lp
+                ON lp.lesson_id = l.id AND lp.user_id = %s
+            WHERE l.id = %s
+            """,
+            (user_id, lesson_id),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+
+        cur.execute(
+            """
+            SELECT id FROM lessons
+            WHERE course_id = %s AND lesson_number < %s
+            ORDER BY lesson_number DESC LIMIT 1
+            """,
+            (row[1], row[3]),
+        )
+        prev_row = cur.fetchone()
+
+        cur.execute(
+            """
+            SELECT id FROM lessons
+            WHERE course_id = %s AND lesson_number > %s
+            ORDER BY lesson_number ASC LIMIT 1
+            """,
+            (row[1], row[3]),
+        )
+        next_row = cur.fetchone()
+
+    return {
+        "id": row[0],
+        "course_id": row[1],
+        "course_title": row[2],
+        "lesson_number": row[3],
+        "title": row[4],
+        "summary": row[5],
+        "content": row[6],
+        "practice_tip": row[7],
+        "completed": bool(row[8]),
+        "prev_id": prev_row[0] if prev_row else None,
+        "next_id": next_row[0] if next_row else None,
+    }
+
+
+def get_library_items(q: str = "", item_type: str = "") -> list[dict]:
+    clauses = []
+    params: list = []
+
+    if item_type in ("chord", "tab"):
+        clauses.append("item_type = %s")
+        params.append(item_type)
+
+    if q.strip():
+        clauses.append("(title ILIKE %s OR notation ILIKE %s OR notes ILIKE %s)")
+        pattern = f"%{q.strip()}%"
+        params.extend([pattern, pattern, pattern])
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    query = f"""
+        SELECT id, title, item_type, difficulty, tuning, notation, notes
+        FROM chords_and_tabs
+        {where_sql}
+        ORDER BY item_type, id
+    """
+
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(query, tuple(params))
+        rows = cur.fetchall()
+
+    return [
+        {
+            "id": r[0],
+            "title": r[1],
+            "item_type": r[2],
+            "difficulty": r[3],
+            "tuning": r[4],
+            "notation": r[5],
+            "notes": r[6],
+        }
+        for r in rows
+    ]
 
 
 @app.get("/", response_class=HTMLResponse)
-def index(msg: str = "", guitar_session: str | None = Cookie(default=None)):
+def index(
+    request: Request,
+    msg: str = "",
+    guitar_session: str | None = Cookie(default=None),
+):
     uid = read_id(guitar_session)
     if uid and get_user(uid):
         return RedirectResponse("/cabinet", status_code=303)
 
-    return render_page(
-        "Guitar School — Login & Registration",
-        """
-        <div class="card">
-            <h1>Guitar Learning Platform</h1>
-            <p class="muted">Create an account or log in to access your personal cabinet.</p>
-        </div>
-        <div class="grid">
-            <div class="card">
-                <h2>Register</h2>
-                <form method="post" action="/register">
-                    <input name="login" placeholder="Login (letters, numbers, _)" required>
-                    <input name="name" placeholder="Display name" required>
-                    <input type="password" name="password" placeholder="Password (min 6 chars)" required>
-                    <input type="password" name="password2" placeholder="Confirm password" required>
-                    <button type="submit">Create Account</button>
-                </form>
-            </div>
-            <div class="card">
-                <h2>Log In</h2>
-                <form method="post" action="/login">
-                    <input name="login" placeholder="Login" required>
-                    <input type="password" name="password" placeholder="Password" required>
-                    <button type="submit">Enter Cabinet</button>
-                </form>
-            </div>
-        </div>
-        """,
-        msg,
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={"msg": msg},
     )
 
 
@@ -230,31 +336,21 @@ def login(login: str = Form(...), password: str = Form(...)):
 
 
 @app.get("/cabinet", response_class=HTMLResponse)
-def cabinet(msg: str = "", guitar_session: str | None = Cookie(default=None)):
+def cabinet(
+    request: Request,
+    msg: str = "",
+    guitar_session: str | None = Cookie(default=None),
+):
     uid = read_id(guitar_session)
     user = get_user(uid) if uid else None
     if not user:
         return RedirectResponse("/?msg=Please+log+in+first", status_code=303)
 
-    return render_page(
-        "Personal Cabinet",
-        f"""
-        <div class="card">
-            <h1>Hello, {user["name"]}!</h1>
-            <p class="muted">
-                Login: @{user["login"]} &bull; Joined: {user["created_at"]} &bull;
-                <a href="/logout">Log out</a>
-            </p>
-        </div>
-        <div class="card">
-            <h2>Update Display Name</h2>
-            <form method="post" action="/cabinet/name">
-                <input name="name" value="{user["name"]}" required>
-                <button type="submit">Save Changes</button>
-            </form>
-        </div>
-        """,
-        msg,
+    stats = get_user_progress_stats(user["id"])
+    return templates.TemplateResponse(
+        request=request,
+        name="cabinet.html",
+        context={"user": user, "stats": stats, "msg": msg},
     )
 
 
@@ -269,6 +365,156 @@ def update_name(name: str = Form(...), guitar_session: str | None = Cookie(defau
     with db() as conn, conn.cursor() as cur:
         cur.execute("UPDATE users SET name = %s WHERE id = %s", (name.strip(), uid))
     return RedirectResponse("/cabinet?msg=Name+updated", status_code=303)
+
+
+@app.get("/courses", response_class=HTMLResponse)
+def courses_page(
+    request: Request,
+    msg: str = "",
+    guitar_session: str | None = Cookie(default=None),
+):
+    uid = read_id(guitar_session)
+    user = get_user(uid) if uid else None
+    courses = get_courses_with_counts(user["id"] if user else None)
+    return templates.TemplateResponse(
+        request=request,
+        name="courses.html",
+        context={"user": user, "courses": courses, "selected_course": None, "lessons": [], "msg": msg},
+    )
+
+
+@app.get("/courses/{course_id}", response_class=HTMLResponse)
+def course_detail_page(
+    course_id: int,
+    request: Request,
+    msg: str = "",
+    guitar_session: str | None = Cookie(default=None),
+):
+    uid = read_id(guitar_session)
+    user = get_user(uid) if uid else None
+    courses = get_courses_with_counts(user["id"] if user else None)
+    selected_course, lessons = get_course_detail(course_id, user["id"] if user else None)
+    if not selected_course:
+        return RedirectResponse("/courses?msg=Course+not+found", status_code=303)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="courses.html",
+        context={
+            "user": user,
+            "courses": courses,
+            "selected_course": selected_course,
+            "lessons": lessons,
+            "msg": msg,
+        },
+    )
+
+
+@app.get("/lessons/{lesson_id}", response_class=HTMLResponse)
+def lesson_page(
+    lesson_id: int,
+    request: Request,
+    msg: str = "",
+    guitar_session: str | None = Cookie(default=None),
+):
+    uid = read_id(guitar_session)
+    user = get_user(uid) if uid else None
+    lesson = get_lesson_detail(lesson_id, user["id"] if user else None)
+    if not lesson:
+        return RedirectResponse("/courses?msg=Lesson+not+found", status_code=303)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="lesson.html",
+        context={"user": user, "lesson": lesson, "msg": msg},
+    )
+
+
+@app.post("/lessons/{lesson_id}/complete")
+def complete_lesson(
+    lesson_id: int,
+    guitar_session: str | None = Cookie(default=None),
+):
+    uid = read_id(guitar_session)
+    user = get_user(uid) if uid else None
+    if not user:
+        return RedirectResponse("/?msg=Please+log+in+to+save+progress", status_code=303)
+
+    with db() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id FROM lessons WHERE id = %s", (lesson_id,))
+        if not cur.fetchone():
+            return RedirectResponse("/courses?msg=Lesson+not+found", status_code=303)
+
+        cur.execute(
+            """
+            INSERT INTO lesson_progress (user_id, lesson_id)
+            VALUES (%s, %s)
+            ON CONFLICT (user_id, lesson_id) DO NOTHING
+            """,
+            (user["id"], lesson_id),
+        )
+    return RedirectResponse(f"/lessons/{lesson_id}?msg=Lesson+marked+completed", status_code=303)
+
+
+@app.get("/library", response_class=HTMLResponse)
+def library_page(
+    request: Request,
+    q: str = "",
+    item_type: str = "",
+    msg: str = "",
+    guitar_session: str | None = Cookie(default=None),
+):
+    uid = read_id(guitar_session)
+    user = get_user(uid) if uid else None
+    items = get_library_items(q=q, item_type=item_type)
+    return templates.TemplateResponse(
+        request=request,
+        name="library.html",
+        context={
+            "user": user,
+            "items": items,
+            "q": q,
+            "item_type": item_type,
+            "msg": msg,
+        },
+    )
+
+
+@app.post("/library")
+def create_library_item(
+    title: str = Form(...),
+    item_type: str = Form(...),
+    difficulty: str = Form("Beginner"),
+    tuning: str = Form("Standard (E A D G B E)"),
+    notation: str = Form(...),
+    notes: str = Form(""),
+    guitar_session: str | None = Cookie(default=None),
+):
+    uid = read_id(guitar_session)
+    if not uid or not get_user(uid):
+        return RedirectResponse("/?msg=Please+log+in+to+add+chords+or+tabs", status_code=303)
+
+    if item_type not in ("chord", "tab"):
+        return RedirectResponse("/library?msg=Invalid+type", status_code=303)
+    if not title.strip() or not notation.strip():
+        return RedirectResponse("/library?msg=Title+and+notation+are+required", status_code=303)
+
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO chords_and_tabs (title, item_type, difficulty, tuning, notation, notes)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (
+                title.strip(),
+                item_type,
+                difficulty.strip() or "Beginner",
+                tuning.strip() or "Standard (E A D G B E)",
+                notation.strip(),
+                notes.strip(),
+            ),
+        )
+    return RedirectResponse("/library?msg=Added+to+library", status_code=303)
 
 
 @app.get("/logout")
