@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Guitar School{% endblock %}</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #111318;
+            color: #f3f4f6;
+            max-width: 760px;
+            margin: 40px auto;
+            padding: 0 20px;
+            line-height: 1.5;
+        }
+        nav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 14px;
+            margin-bottom: 18px;
+            padding: 12px 16px;
+            background: #1b1f27;
+            border: 1px solid #2b313d;
+            border-radius: 10px;
+        }
+        .card {
+            background: #1b1f27;
+            border: 1px solid #2b313d;
+            border-radius: 12px;
+            padding: 22px;
+            margin-bottom: 18px;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 18px;
+        }
+        h1, h2 { margin-top: 0; }
+        input, select, textarea, button {
+            display: block;
+            width: 100%;
+            box-sizing: border-box;
+            padding: 10px 12px;
+            margin: 8px 0 14px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-family: inherit;
+        }
+        input, select, textarea {
+            background: #111318;
+            border: 1px solid #2b313d;
+            color: #f3f4f6;
+        }
+        textarea {
+            min-height: 110px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        pre {
+            background: #111318;
+            border: 1px solid #2b313d;
+            border-radius: 8px;
+            padding: 12px;
+            overflow-x: auto;
+            color: #fde68a;
+        }
+        button {
+            background: #f59e0b;
+            border: none;
+            color: #111318;
+            font-weight: 700;
+            cursor: pointer;
+            margin-bottom: 0;
+        }
+        .alert {
+            background: rgba(245, 158, 11, 0.15);
+            border: 1px solid rgba(245, 158, 11, 0.4);
+            color: #fcd34d;
+            padding: 12px 16px;
+            border-radius: 8px;
+            margin-bottom: 18px;
+        }
+        .muted { color: #9ca3af; }
+        a { color: #f59e0b; text-decoration: none; }
+    </style>
+</head>
+<body>
+    <nav>
+        <a href="/courses">Courses</a>
+        <a href="/library">Chords &amp; Tabs</a>
+        {% if user %}
+            <a href="/cabinet">Cabinet ({{ user.name }})</a>
+            <a href="/logout">Log out</a>
+        {% else %}
+            <a href="/">Log in / Register</a>
+        {% endif %}
+    </nav>
+    {% if msg %}
+        <div class="alert">{{ msg }}</div>
+    {% endif %}
+    {% block content %}{% endblock %}
+</body>
+</html>
