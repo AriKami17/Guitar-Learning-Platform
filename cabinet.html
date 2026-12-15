@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block title %}Personal Cabinet{% endblock %}
+
+{% block content %}
+<div class="card">
+    <h1>Hello, {{ user.name }}!</h1>
+    <p class="muted">
+        Login: @{{ user.login }} &bull; Joined: {{ user.created_at }} &bull;
+        Completed lessons: {{ stats.completed_lessons }}/{{ stats.total_lessons }}
+    </p>
+</div>
+<div class="card">
+    <h2>Update Display Name</h2>
+    <form method="post" action="/cabinet/name">
+        <input name="name" value="{{ user.name }}" required>
+        <button type="submit">Save Changes</button>
+    </form>
+</div>
+{% endblock %}
