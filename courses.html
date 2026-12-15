@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Courses — Guitar School{% endblock %}
+
+{% block content %}
+<div class="card">
+    <h1>Guitar Courses</h1>
+    <p class="muted">Select a course to view its lessons or jump straight into the first lesson.</p>
+</div>
+
+{% for c in courses %}
+<div class="card">
+    <h2><a href="/courses/{{ c.id }}">{{ c.title }}</a></h2>
+    <p class="muted">Level: {{ c.level }} &bull; Progress: {{ c.completed_lessons }}/{{ c.total_lessons }} lessons</p>
+    <p>{{ c.description }}</p>
+    <p>
+        <a href="/courses/{{ c.id }}">View Lessons</a>
+        {% if c.first_lesson_id %}
+            &bull; <a href="/lessons/{{ c.first_lesson_id }}">Start Lesson 1 &rarr;</a>
+        {% endif %}
+    </p>
+</div>
+{% endfor %}
+
+{% if selected_course %}
+<div class="card">
+    <h2>Lessons: {{ selected_course.title }}</h2>
+    {% for l in lessons %}
+    <p>
+        <strong>Lesson {{ l.lesson_number }}:</strong>
+        <a href="/lessons/{{ l.id }}">{{ l.title }}</a>
+        {% if l.completed %} <span class="muted">(Completed)</span>{% endif %}
+        <br>
+        <span class="muted">{{ l.summary }}</span>
+    </p>
+    {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
